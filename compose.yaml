@@ -1,0 +1,38 @@
+# "archive" stands in for cloud storage. The database never shares a volume with it.
+name: restore-drill
+
+x-db: &db
+  build: .
+  image: restore-drill-db
+  platform: linux/amd64
+  environment: {POSTGRES_PASSWORD: drill}
+  healthcheck:
+    test: ["CMD-SHELL", "psql -h 127.0.0.1 -Atc 'SELECT pg_is_in_recovery()' | grep -q f"]
+    interval: 1s
+    retries: 90
+
+services:
+  live:
+    <<: *db
+    command: >
+      postgres -c archive_mode=on -c archive_timeout=60
+      -c "archive_command=wal-g wal-push %p"
+    volumes: ["live:/var/lib/postgresql/data", "archive:/archive"]
+
+  restored:
+    <<: *db
+    profiles: [restore]
+    environment: {POSTGRES_PASSWORD: drill, TARGET: "${TARGET:-}"}
+    user: postgres
+    # Fetch the base backup, then replay the log up to the chosen moment.
+    entrypoint: ["bash", "-ec"]
+    command:
+      - |
+        wal-g backup-fetch "$$PGDATA" LATEST
+        chmod 700 "$$PGDATA"
+        touch "$$PGDATA/recovery.signal"
+        exec postgres -c archive_mode=off -c "restore_command=wal-g wal-fetch %f %p" \
+          -c "recovery_target_time=$$TARGET" -c recovery_target_action=promote
+    volumes: ["restored:/var/lib/postgresql/data", "archive:/archive:ro"]
+
+volumes: {live: , restored: , archive: }

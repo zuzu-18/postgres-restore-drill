@@ -1,0 +1,20 @@
+name: Restore drill
+
+on:
+  push:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash drill.sh
+      - if: failure()
+        run: docker compose --profile restore logs --tail 60
